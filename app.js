@@ -102,7 +102,10 @@ const AM = (() => {
     door: () => { tone(90, 0.25, "square", 0.18, 40); noiseBurst(0.18, 0.12); },
     egg: () => { tone(523, 0.08, "triangle", 0.1); setTimeout(() => tone(659, 0.08, "triangle", 0.1), 90); setTimeout(() => tone(784, 0.12, "triangle", 0.1), 180); },
     refusal: () => tone(200, 0.4, "sawtooth", 0.1, 60),
-    noise: () => noiseBurst(1.2, 0.08)
+    noise: () => {
+      noiseBurst(1.3, 0.24); tone(60, 1.2, "sawtooth", 0.12, 40);
+      [150, 450, 750, 1050].forEach(t => setTimeout(() => noiseBurst(0.06, 0.3), t));
+    }
   };
   function playSfx(name) {
     if (muted) return;
@@ -195,6 +198,8 @@ $("dialog").addEventListener("click", () => { if (tapHandler) tapHandler(); });
 async function runItem(l, def) {
   if (typeof l === "string") l = { t: l };
   if (l.slide) setSlide(l.slide);
+  if (l.set) Object.assign(state, l.set);
+  if (l.bgm) { if (l.bgm === "stop") AM.stopBgm(); else AM.playBgm(AUDIO[l.bgm]); }
   if (l.actor) setActor(l.actor.id, l.actor.show !== false, l.actor.cls);
   if (l.fx) await runFx(l.fx);
   if (l.overlay) await popup(l.overlay);
@@ -205,11 +210,22 @@ async function lines(arr, def) { def = def || {}; for (const l of arr) await run
 
 const btn = (text, cls) => { const b = el("button", "ch" + (cls ? " " + cls : ""), text); b.type = "button"; b.addEventListener("click", () => AM.playSfx("select")); return b; };
 
+// короткая вспышка нажатого пункта (жёлтый + красное ♥) и блокировка повторных кликов, затем fn через 220 мс
+function press(b, fn) {
+  if (b._pressed) return;
+  b._pressed = true;
+  b.classList.add("on");
+  const p = b.parentElement;
+  if (p) p.querySelectorAll("button").forEach(x => { if (x !== b) x.style.pointerEvents = "none"; });
+  b.style.pointerEvents = "none";
+  setTimeout(fn, 220);
+}
+
 function choose(texts) {
   return new Promise(res => {
     tapHandler = null;
     const box = $("choices"); box.innerHTML = "";
-    texts.forEach((t, i) => { const b = btn(t); b.onclick = () => { box.innerHTML = ""; res(i); }; box.appendChild(b); });
+    texts.forEach((t, i) => { const b = btn(t); b.onclick = () => press(b, () => { box.innerHTML = ""; res(i); }); box.appendChild(b); });
   });
 }
 
@@ -312,7 +328,7 @@ function popup(o) {
     const close = i => { ov.className = ""; ov.innerHTML = ""; ov.onclick = null; res(i); };
     if (o.buttons) {
       const row = el("div", "brow");
-      o.buttons.forEach((t, i) => { const b = btn(t); b.onclick = () => close(i); row.appendChild(b); });
+      o.buttons.forEach((t, i) => { const b = btn(t); b.onclick = () => press(b, () => close(i)); row.appendChild(b); });
       box.appendChild(row);
     } else if (o.auto) setTimeout(close, o.auto);
     else ov.onclick = () => close();
@@ -336,11 +352,21 @@ async function runFx(name) {
       await sleep(1200); app.classList.remove("shake"); t.remove(); break;
     }
     case "noise": { AM.playSfx("noise");
-      const c = el("canvas", "noise"); c.width = 72; c.height = 54;
-      const ctx = c.getContext("2d"), img = ctx.createImageData(72, 54);
-      const draw = () => { for (let i = 0; i < img.data.length; i += 4) { const v = Math.random() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; } ctx.putImageData(img, 0, 0); };
-      $("roomBox").appendChild(c); const iv = setInterval(draw, 60); draw();
-      await sleep(1500); clearInterval(iv); c.remove(); break;
+      const W = 96, H = 160, c = el("canvas", "noise"); c.width = W; c.height = H;
+      const ctx = c.getContext("2d"), img = ctx.createImageData(W, H);
+      const draw = () => {
+        const d = img.data;
+        for (let y = 0; y < H; y++) {
+          const band = Math.random() < 0.09, g = band ? (70 + Math.random() * 120) | 0 : 0;
+          for (let x = 0; x < W; x++) {
+            const i = (y * W + x) * 4, v = band ? g : (Math.random() < 0.5 ? 0 : 255);
+            d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+          }
+        }
+        ctx.putImageData(img, 0, 0);
+      };
+      addFx(c); app.classList.add("shake"); const iv = setInterval(draw, 55); draw();
+      await sleep(1300); clearInterval(iv); app.classList.remove("shake"); flash(); c.remove(); break;
     }
   }
 }
@@ -365,7 +391,8 @@ async function setBg(mode) {
 const ACTORS = {
   dasha:  { src: "assets/sprite_dasha.png",  css: "left:32%;bottom:14%;height:32%" },
   intern: { src: "assets/sprite_intern.png", css: "left:52%;bottom:16%;height:28%" },
-  birdie: { src: "assets/sprite_berdly.png", css: "left:68%;bottom:16%;height:30%" }
+  birdie: { src: "assets/sprite_berdly.png", css: "left:68%;bottom:16%;height:30%" },
+  kirill: { src: "assets/kirill_no.png", css: "left:42%;bottom:10%;height:40%" }
 };
 const SHEET = (name, dir) => "assets/sprites/" + name + "_" + dir + ".png";
 function actorFace(id, dir) {
@@ -437,7 +464,7 @@ function showFreePrompt() {
   typeText(S.free.prompt);
   const box = $("choices"); box.innerHTML = "";
   const b = btn(S.free.startLabel, "wide");
-  b.onclick = () => { if (!state.busy && !state.internArrived && freeDone) freeDone(); };
+  b.onclick = () => { if (!state.busy && !state.internArrived && freeDone) press(b, () => { if (!state.busy && !state.internArrived && freeDone) freeDone(); }); };
   box.appendChild(b);
 }
 async function onHotspot(h) {
@@ -494,6 +521,7 @@ async function askQuestion(n) {
       state.stars = v; record("rating", n.label, v + "/5");
       const r = v <= 2 ? n.reactions.low : v <= 4 ? n.reactions.mid : n.reactions.high;
       await lines(r.lines, { who: "intern" });
+      if (r.secret) await play(r.secret);
       return;
     }
   }
@@ -538,6 +566,7 @@ function buildSummary() {
   L.push("", "💬 <b>Пожелания:</b> " + esc(state.wish || "—"));
   L.push("⭐ <b>Оценка:</b> " + state.stars + "/5");
   L.push("🚫 <b>Отказов:</b> " + state.refusals);
+  if (state.secret) L.push("📞 <b>Garbage Noise:</b> " + state.secret + " пропущенных");
   L.push("🥚 <b>Яйцо найдено:</b> " + (state.egg ? "да" : "нет"));
   L.push("🗿 <b>Статуя осталась в комнате:</b> " + (state.statueKept === null ? "—" : state.statueKept ? "да" : "нет"));
   return L.join("\n");
@@ -565,6 +594,7 @@ function showCard(C) {
   row("Пожелания", state.wish || "—");
   z.appendChild(el("div", "starsr", "★".repeat(state.stars) + "☆".repeat(5 - state.stars)));
   row("Отказов", String(state.refusals));
+  if (state.secret) row("📞 Garbage Noise", state.secret + " пропущенных");
   row("Яйцо", state.egg ? "найдено 🥚" : "не найдено");
   const b = el("button", "cardbtn", C.close); b.type = "button";
   b.onclick = () => {
@@ -611,7 +641,7 @@ async function runNode(n) {
       await lines(n.intro, {});
       setSpeaker("narrator"); typeText("");
       const box = $("choices"); box.innerHTML = ""; tapHandler = null;
-      await new Promise(res => { const b = btn(n.button, "tiny wide"); b.onclick = () => { box.innerHTML = ""; res(); }; box.appendChild(b); });
+      await new Promise(res => { const b = btn(n.button, "tiny wide"); b.onclick = () => press(b, () => { box.innerHTML = ""; res(); }); box.appendChild(b); });
       sendSummary();
       AM.playBgm(AUDIO.ending);
       showCard(n.card);
